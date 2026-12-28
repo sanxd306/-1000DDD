@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>อัลบั้มของเรา (Copy)</title>
+<meta name="claude:search" content="เว็บแชร์รูปภาพกับเพื่อน สร้างอัลบั้ม อัปโหลดรูป กดไลก์ คอมเมนต์ และดาวน์โหลดได้ A shared photo album for friends.">
+<link href="https://fonts.googleapis.com/css2?family=Mitr:wght@500&family=Sarabun:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#dfe9e6;--card:#fff;--ink:#17302c;--mute:#5b706b;--acc:#0d6e62;--on:#fff;--like:#c4284f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#10201d;--card:#1b302c;--ink:#e6f1ee;--mute:#9cb3ae;--acc:#5fd0bd;--on:#08201c;--like:#ff7b99}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#10201d;--card:#1b302c;--ink:#e6f1ee;--mute:#9cb3ae;--acc:#5fd0bd;--on:#08201c;--like:#ff7b99}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Sarabun,sans-serif}
+main{max-width:1040px;margin:auto;padding:16px}
+h1{font:500 2rem Mitr,sans-serif;margin:0}
+button,input,select,.btn{font:inherit;border-radius:8px;border:1px solid var(--mute);background:var(--card);color:var(--ink);padding:6px 12px;max-width:100%}
+button,.btn{cursor:pointer}.pri{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.av{width:40px;height:40px;border-radius:50%;object-fit:cover;background:var(--acc)}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:20px;align-items:start}
+article{background:var(--card);padding:10px;box-shadow:0 3px 12px #0003;border-radius:4px}
+article>img{width:100%;aspect-ratio:1;object-fit:contain;background:#0001;display:block}
+h2{font:500 1.15rem Mitr,sans-serif;margin:8px 0 0}
+small{color:var(--mute)}.liked{color:var(--like);font-weight:600}
+.cm{margin:2px 0;overflow-wrap:anywhere}.cm button{border:0;background:none;color:var(--mute);padding:0 6px}
+article form{display:flex;gap:6px}article form input{flex:1;min-width:0}
+</style></head><body><main>
+<h1>อัลบั้มของเรา</h1>
+<p id="msg" role="status">กำลังโหลด…</p>
+<div id="app" hidden>
+<div class="row"><img class="av" id="myav" alt="รูปโปรไฟล์ของฉัน"><input id="myname" maxlength="30" placeholder="ชื่อของคุณ" aria-label="ชื่อของคุณ"><button id="savename">บันทึกชื่อ</button><label class="btn">เปลี่ยนรูปโปรไฟล์<input type="file" id="avfile" accept="image/*" hidden></label></div>
+<div class="row"><select id="filter" aria-label="เลือกอัลบั้ม"></select><input id="newalbum" maxlength="30" placeholder="ชื่ออัลบั้มใหม่" aria-label="ชื่ออัลบั้มใหม่"><button id="addalbum">สร้างอัลบั้ม</button></div>
+<form class="row" id="up"><input type="file" id="file" accept="image/*" required aria-label="เลือกรูป"><input id="title" maxlength="60" placeholder="ชื่อภาพ" required aria-label="ชื่อภาพ"><select id="into" aria-label="ใส่ในอัลบั้ม"></select><button class="pri" id="go">เพิ่มภาพ</button></form>
+<p id="empty">ยังไม่มีรูปในอัลบั้มนี้ เลือกรูปด้านบนแล้วกด “เพิ่มภาพ” ได้เลย</p>
+<div id="grid"></div>
+</div></main>
+<script>
+(async()=>{
+const $=id=>document.getElementById(id), say=t=>{$('msg').textContent=t;$('msg').hidden=!t};
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e};
+const use=n=>window.claude?window.claude.use(n):null;
+const [db,user,assets,dl]=await Promise.all(['db','user','assets','downloads'].map(use));
+if(!db||!user)return say('กรุณาเปิดหน้านี้จากลิงก์ที่เผยแพร่ และเข้าสู่ระบบ Claude ก่อน');
+const uid=await user.id();
+if(!uid)return say('กรุณาเข้าสู่ระบบก่อนใช้งาน');
+const members={}, photos={}, comments={}, cards={}, subs=new Set();
+let ready=false, queue=Promise.resolve();
+const fail=e=>say('ทำรายการไม่สำเร็จ: '+((e&&e.message)||'คุณอาจไม่มีสิทธิ์แก้ไข'));
+const run=p=>p.then(()=>say('')).catch(fail);
+const me=()=>({name:'',avatar:'',albums:[],likes:{},...members[uid]});
+function saveMe(change){
+  queue=queue.then(async()=>{const next={...me()};change(next);await db.doc('members/'+uid).set(next);members[uid]=next;render()}).catch(fail);
+}
+const src=id=>'/_blob/'+id;
+const who=id=>(members[id]&&members[id].name)||'เพื่อน';
+
+function watch(m){
+  if(subs.has(m))return;subs.add(m);
+  for(const [kind,store] of [['photos',photos],['comments',comments]]){
+    db.collection('members/'+m+'/'+kind).onSnapshot(s=>{
+      store[m]=s.docs.map(d=>({...d.data(),id:d.id,owner:m}));render()},fail);
+  }
+}
+const timer=setTimeout(()=>say('โหลดนานผิดปกติ ลองรีเฟรชหน้า'),10000);
+db.collection('members').onSnapshot(s=>{
+  if(!ready&&!s.docs.some(d=>d.id===uid)&&s.metadata&&s.metadata.fromCache)return;
+  s.docs.forEach(d=>{members[d.id]=d.data();watch(d.id)});
+  watch(uid);
+  if(!ready){ready=true;clearTimeout(timer);say('');$('app').hidden=false;$('myname').value=me().name}
+  render();
+},fail);
+if(!assets){$('up').hidden=true;$('avfile').parentElement.hidden=true}
+
+function options(sel,first,list){
+  const old=sel.value;
+  sel.replaceChildren(...[first,...list.map(a=>[a,a])].map(([v,t])=>{const o=el('option',t);o.value=v;return o}));
+  sel.value=[...sel.options].some(o=>o.value===old)?old:'';
+}
+function makeCard(p,key){
+  const c=el('article'), img=el('img'), h=el('h2',p.title), meta=el('small'), bar=el('div','','row'), like=el('button'), list=el('div'), form=el('form'), input=el('input');
+  img.src=src(p.asset);img.alt=p.title;img.loading='lazy';
+  like.onclick=()=>saveMe(m=>{m.likes={...m.likes};m.likes[key]?delete m.likes[key]:m.likes[key]=true});
+  bar.append(like);
+  if(dl){const b=el('button','ดาวน์โหลด');b.onclick=()=>run((async()=>{const r=await fetch(src(p.asset));if(!r.ok)throw new Error('โหลดรูปไม่ได้');await dl.save({filename:p.title.replace(/[\\/:*?"<>|]/g,'_')+'.jpg',data:await r.blob()})})());bar.append(b)}
+  if(p.owner===uid){const b=el('button','ลบภาพ');let t;b.onclick=()=>{
+    if(b.textContent==='ลบภาพ'){b.textContent='กดอีกครั้งเพื่อลบ';t=setTimeout(()=>b.textContent='ลบภาพ',3000);return}
+    clearTimeout(t);run(db.doc('members/'+uid+'/photos/'+p.id).delete().then(()=>assets&&assets.delete(p.asset)))};bar.append(b)}
+  input.placeholder='เขียนคอมเมนต์';input.maxLength=300;input.required=true;input.setAttribute('aria-label','คอมเมนต์');
+  form.append(input,el('button','ส่ง'));
+  form.onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text)return;input.value='';
+    if(!members[uid])saveMe(()=>{});
+    db.doc('members/'+uid+'/comments/'+Date.now()+Math.random().toString(36).slice(2,6)).set({photo:key,text,t:Date.now()}).catch(x=>{input.value=text;fail(x)})};
+  c.append(img,h,meta,bar,list,form);
+  return {c,meta,like,list};
+}
+function render(){
+  if(!ready)return;
+  const all=Object.values(photos).flat().sort((a,b)=>b.t-a.t);
+  const albums=[...new Set([...Object.values(members).flatMap(m=>m.albums||[]),...all.map(p=>p.album).filter(Boolean)])];
+  options($('filter'),['','ทุกอัลบั้ม'],albums);options($('into'),['','ไม่ระบุอัลบั้ม'],albums);
+  if(me().avatar)$('myav').src=src(me().avatar);
+  const cms=Object.values(comments).flat().sort((a,b)=>a.t-b.t), keys=new Set();
+  let shown=0, prev=null;
+  for(const p of all){
+    const key=p.owner+'_'+p.id;keys.add(key);
+    const k=cards[key]||(cards[key]=makeCard(p,key));
+    const n=Object.values(members).filter(m=>m.likes&&m.likes[key]).length, mine=!!me().likes[key];
+    k.like.textContent=(mine?'♥ ':'♡ ')+'ไลก์ '+n;k.like.className=mine?'liked':'';k.like.setAttribute('aria-pressed',mine);
+    k.meta.textContent='โพสต์โดย '+who(p.owner)+(p.album?' ในอัลบั้ม '+p.album:'');
+    k.list.replaceChildren(...cms.filter(x=>x.photo===key).map(x=>{
+      const d=el('p','','cm');d.append(el('strong',who(x.owner)+' '),x.text);
+      if(members[x.owner]&&members[x.owner].avatar){const a=el('img');a.src=src(members[x.owner].avatar);a.alt='';a.className='av';a.style.cssText='width:22px;height:22px;vertical-align:middle;margin-right:6px';d.prepend(a)}
+      if(x.owner===uid){const b=el('button','ลบ');b.onclick=()=>run(db.doc('members/'+uid+'/comments/'+x.id).delete());d.append(b)}
+      return d}));
+    k.c.hidden=!!$('filter').value&&p.album!==$('filter').value;
+    if(!k.c.hidden)shown++;
+    const at=prev?prev.nextSibling:$('grid').firstChild;
+    if(k.c!==at)$('grid').insertBefore(k.c,at);
+    prev=k.c;
+  }
+  for(const key in cards)if(!keys.has(key)){cards[key].c.remove();delete cards[key]}
+  $('empty').hidden=shown>0;
+}
+async function upload(file,max){
+  const bmp=await createImageBitmap(file), s=Math.min(1,max/Math.max(bmp.width,bmp.height));
+  const cv=el('canvas');cv.width=Math.round(bmp.width*s);cv.height=Math.round(bmp.height*s);
+  const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.drawImage(bmp,0,0,cv.width,cv.height);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',.88));
+  return (await assets.upload(blob)).id;
+}
+$('savename').onclick=()=>{const v=$('myname').value.trim();saveMe(m=>m.name=v)};
+$('avfile').onchange=e=>{const f=e.target.files[0];if(f){say('กำลังอัปโหลด…');run(upload(f,256).then(id=>saveMe(m=>m.avatar=id)))}};
+$('addalbum').onclick=()=>{const v=$('newalbum').value.trim();if(!v)return;$('newalbum').value='';saveMe(m=>{m.albums=[...new Set([...m.albums,v])]})};
+$('filter').onchange=()=>{$('into').value=$('filter').value;render()};
+$('up').onsubmit=async e=>{
+  e.preventDefault();const f=$('file').files[0], title=$('title').value.trim(), album=$('into').value;
+  if(!f||!title)return;
+  $('go').disabled=true;say('กำลังอัปโหลด…');
+  try{const asset=await upload(f,1600);
+    await db.doc('members/'+uid+'/photos/'+Date.now()+Math.random().toString(36).slice(2,6)).set({title,album,asset,t:Date.now()});
+    if(!members[uid])saveMe(()=>{});
+    $('file').value='';$('title').value='';say('')}
+  catch(x){fail(x)}
+  $('go').disabled=false;
+};
+})().catch(e=>{document.getElementById('msg').textContent='เกิดข้อผิดพลาด: '+e.message});
+</script></body></html>
